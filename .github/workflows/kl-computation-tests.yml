@@ -11,8 +11,6 @@ jobs:
   test-kl-computations:
     name: Test A3 and A4 KL Computation Chains
     runs-on: ubuntu-latest
-    container:
-      image: sagemath/sagemath:latest
     permissions:
       contents: read
     
@@ -20,16 +18,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
       
+      - name: Install Mambaforge
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-variant: Mambaforge
+          miniforge-version: latest
+          use-mamba: true
+          activate-environment: sage
+      
+      - name: Install SageMath
+        shell: bash -el {0}
+        run: |
+          mamba install -y -c conda-forge sage
+      
       - name: Verify SageMath installation
+        shell: bash -el {0}
         run: |
           sage --version
       
       - name: Run A3 KL Computation Chain
+        shell: bash -el {0}
         run: |
           echo "Running A3 KL computation chain..."
           sage a3_kl_computation_chain.py
       
       - name: Run A4 KL Computation Chain
+        shell: bash -el {0}
         run: |
           echo "Running A4 KL computation chain..."
           sage a4_kl_computation_chain.py
