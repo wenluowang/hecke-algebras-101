@@ -12,6 +12,8 @@ jobs:
     name: Test A3 and A4 KL Computation Chains
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     
     steps:
       - name: Checkout repository
