@@ -11,7 +11,8 @@ jobs:
   test-kl-computations:
     name: Test A3 and A4 KL Computation Chains
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    container:
+      image: sagemath/sagemath:latest
     permissions:
       contents: read
     
@@ -19,23 +20,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
       
-      - name: Set up SageMath
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y sagemath
-      
       - name: Verify SageMath installation
         run: |
           sage --version
       
       - name: Run A3 KL Computation Chain
-        timeout-minutes: 10
         run: |
           echo "Running A3 KL computation chain..."
           sage a3_kl_computation_chain.py
       
       - name: Run A4 KL Computation Chain
-        timeout-minutes: 10
         run: |
           echo "Running A4 KL computation chain..."
           sage a4_kl_computation_chain.py
