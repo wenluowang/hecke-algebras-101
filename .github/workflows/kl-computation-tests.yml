@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: sagemath/sagemath:latest
+      options: --user root
     permissions:
       contents: read
     
