@@ -338,18 +338,25 @@ class A4KLComputationChain:
         """
         准备 d_w 的构造信息（延迟计算）
         
-        只计算每个 w 的左下降集，实际的 d_w 在需要时才计算
+        论文公式: d_w = w · ∏_{α ∈ Δ, w(α) ∈ R⁻} x_α
+        
+        其中 w(α_i) ∈ R⁻ 等价于 l(w·s_i) < l(w)，即 i 在 w 的**右下降集**中
+        
+        注意：原代码错误地使用了左下降集 l(s_i·w) < l(w)
+        正确的应该是右下降集 l(w·s_i) < l(w)
         """
-        self._d_descents = {}  # 存储每个 w 的左下降集
+        self._d_descents = {}  # 存储每个 w 的右下降集
         self._d_cache = {}     # 缓存计算过的 d_w
         
         for w in self.W0_elements:
-            left_descents = []
+            # 计算 w 的右下降集 (哪些 i 使得 w(α_i) ∈ R⁻)
+            # w(α_i) ∈ R⁻ 等价于 l(w·s_i) < l(w)
+            right_descents = []
             for i in [1, 2, 3, 4]:
-                si_w = self.s[i] * w
-                if si_w.length() < w.length():
-                    left_descents.append(i)
-            self._d_descents[self._elem_str(w)] = tuple(sorted(left_descents))
+                w_si = w * self.s[i]  # 修正：使用右乘
+                if w_si.length() < w.length():
+                    right_descents.append(i)
+            self._d_descents[self._elem_str(w)] = tuple(sorted(right_descents))
         
         self._print(f"\n✓ d_w 构造信息准备完成 (延迟计算模式)")
         self._print(f"  共 {len(self._d_descents)} 个 d_w 元素")
@@ -359,13 +366,15 @@ class A4KLComputationChain:
             count = 0
             for w_str, descents in list(self._d_descents.items())[:5]:
                 desc_str = ','.join(map(str, descents)) if descents else '∅'
-                self._print(f"  d_{{{w_str}}}: 下降集 = {{{desc_str}}}")
+                self._print(f"  d_{{{w_str}}}: 右下降集 = {{{desc_str}}}")
     
     def _compute_d_w(self, w):
         """
         计算 d_w（带缓存）
         
-        公式: d_w = w · ∏_{α ∈ Δ, w(α) ∈ R⁻} x_α
+        公式: d_w = w · ∏_{i ∈ R(w)} x_i
+        
+        其中 R(w) 是 w 的右下降集，即 {i : l(w·s_i) < l(w)}
         """
         w_str = self._elem_str(w) if not isinstance(w, str) else w
         
@@ -1007,7 +1016,88 @@ class A4KLComputationChain:
         for item in self._U1_set:
             omega_prefix = f"ω^{item[3]}·" if item[3] > 0 else ""
             self._print(f"  ({item[0]}, {item[1]}, {omega_prefix}{item[2]}·w₀) → δ = {item[4]}")
-    
+
+    def verify_kl_products_full(self, max_w0_elements=None):
+        """
+        完整验证 KL 基乘积 - 遍历所有 (d_u, d_u') 对
+        
+        警告: A4 型 |W₀| = 120，完整遍历需要 14400 个乘积，非常耗时
+        
+        参数:
+            max_w0_elements: 限制处理的 W₀ 元素数量，None 表示全部
+        """
+        self._print_header("验证 KL 基乘积 & 提取 δ 系数 (完整 d_u 版本)")
+        
+        # A4 型: a = l(w0) = 10，目标提取 v^{a-1} = v^9 次项
+        target_degree = 9
+        self._print(f"目标提取 v^{target_degree} 次项系数 (δ 系数)")
+        
+        # 获取所有 d_w 元素
+        all_w_strs = [self._elem_str(w) for w in self.W0_elements]
+        if max_w0_elements is not None:
+            all_w_strs = all_w_strs[:max_w0_elements]
+        
+        self._print(f"|W₀| = {len(self.W0_elements)}，处理 {len(all_w_strs)} 个 d_w 元素")
+        
+        self._U1_set = []
+        total_products = 0
+        total_pairs = len(all_w_strs) ** 2
+        self._print(f"需要计算 {total_pairs} 个 C_{{w₀·d_u⁻¹}} · C_{{d_u'·w₀}} 乘积")
+        
+        start_total = time.time()
+        
+        for i, d_u_key in enumerate(all_w_strs):
+            d_u = self.get_d(d_u_key)
+            d_u_inv = d_u.inverse()
+            
+            # 构造 w₀·d_u⁻¹
+            w0_du_inv = self.ext(0, self.w0) * d_u_inv
+            
+            for j, d_u_prime_key in enumerate(all_w_strs):
+                d_u_prime = self.get_d(d_u_prime_key)
+                
+                # 构造 d_u'·w₀
+                du_prime_w0 = d_u_prime * self.ext(0, self.w0)
+                
+                # 计算乘积
+                start = time.time()
+                omega_deg, result = self.compute_extended_product(w0_du_inv, du_prime_w0)
+                elapsed = time.time() - start
+                total_products += 1
+                
+                # 构造左右描述
+                left_desc = f"w₀·d_{{{d_u_key}}}⁻¹"
+                right_desc = f"d_{{{d_u_prime_key}}}·w₀"
+                
+                # 提取 δ 系数
+                extracted = self._extract_U1_from_product(left_desc, right_desc, omega_deg, result, target_degree)
+                
+                if extracted:
+                    for item in extracted:
+                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, w0_du_inv_str, du_prime_w0_str)
+                        w0_du_inv_str = str(w0_du_inv)
+                        du_prime_w0_str = str(du_prime_w0)
+                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], w0_du_inv_str, du_prime_w0_str))
+                
+                # 进度显示
+                if total_products % 500 == 0:
+                    self._print(f"  已计算 {total_products}/{total_pairs} 个乘积...")
+        
+        elapsed_total = time.time() - start_total
+        
+        # 打印 U₁ 集合
+        self._print_header(f"U₁ 集合计算完成")
+        self._print(f"共计算 {total_products} 个乘积，耗时 {elapsed_total:.2f} 秒")
+        self._print(f"|U₁| = {len(self._U1_set)}")
+        
+        # 按 d_u, d_u' 分组显示
+        self._print(f"\nU₁ 集合元素：")
+        for item in self._U1_set:
+            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, w0_du_inv_str, du_prime_w0_str = item
+            omega_prefix = f"ω^{omega_deg}·" if omega_deg > 0 else ""
+            self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, {omega_prefix}{z1_str}·w₀) → δ = {delta_coeff}")
+            self._print(f"      C_{{{w0_du_inv_str}}} · C_{{{du_prime_w0_str}}}")
+
     def run_full_chain(self, max_omega=None):
         """
         运行完整的计算链

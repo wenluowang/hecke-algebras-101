@@ -255,32 +255,34 @@ class A3KLComputationChain:
         其中:
         - Δ = {α_1, α_2, α_3} 是简单根系统
         - R⁻ 是负根集
-        - w(α) ∈ R⁻ 等价于 l(w·s_α) < l(w)，即 w 的左下降集
+        - w(α_i) ∈ R⁻ 等价于 l(w·s_i) < l(w)，即 i 在 w 的**右下降集**中
+        
+        注意：原代码错误地使用了左下降集 l(s_i·w) < l(w)
+        正确的应该是右下降集 l(w·s_i) < l(w)
         """
         self.d_elements = {}
         
         self._print(f"\n✓ 构造 d_w 元素")
         
         for w in self.W0_elements:
-            # 计算 w 的左下降集 (哪些 α 使得 w(α) ∈ R⁻)
-            left_descents = []
+            # 计算 w 的右下降集 (哪些 i 使得 w(α_i) ∈ R⁻)
+            # w(α_i) ∈ R⁻ 等价于 l(w·s_i) < l(w)
+            right_descents = []
             for i in [1, 2, 3]:
-                # w(α_i) ∈ R⁻ 等价于 l(s_i · w) < l(w)
-                si_w = self.s[i] * w
-                if si_w.length() < w.length():
-                    left_descents.append(i)
+                w_si = w * self.s[i]
+                if w_si.length() < w.length():
+                    right_descents.append(i)
             
-            # d_w = w · ∏_{i ∈ left_descents} x_i
-            # 注意：乘积的顺序需要按照某种规范
+            # d_w = w · ∏_{i ∈ right_descents} x_i
+            # 乘积顺序按索引排序保证一致性
             d_w = self.ext(0, w)
-            for i in sorted(left_descents):  # 按索引排序保证一致性
+            for i in sorted(right_descents):
                 d_w = d_w * self.fund_weights[i]
             
             self.d_elements[self._elem_str(w)] = d_w
             
-            if self.verbose and (left_descents or w.length() <= 2):
-                desc_str = ','.join(map(str, left_descents)) if left_descents else '∅'
-                self._print(f"  d_{{{self._elem_str(w)}}} = {d_w}  (下降集: {{{desc_str}}})")
+            desc_str = ','.join(map(str, right_descents)) if right_descents else '∅'
+            self._print(f"  d_{{{self._elem_str(w)}}} = {d_w}  (右下降集: {{{desc_str}}})")
         
         self._print(f"  共构造 {len(self.d_elements)} 个 d_w 元素")
     
@@ -841,8 +843,10 @@ class A3KLComputationChain:
                 
                 if extracted:
                     for item in extracted:
-                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff)
-                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4]))
+                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, w0_du_inv_str, du_prime_w0_str)
+                        w0_du_inv_str = str(w0_du_inv)
+                        du_prime_w0_str = str(du_prime_w0)
+                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], w0_du_inv_str, du_prime_w0_str))
                 
                 # 进度显示
                 if total_products % 100 == 0:
@@ -858,9 +862,10 @@ class A3KLComputationChain:
         # 按 d_u, d_u' 分组显示
         self._print(f"\nU₁ 集合元素：")
         for item in self._U1_set:
-            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff = item
+            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, w0_du_inv_str, du_prime_w0_str = item
             omega_prefix = f"ω^{omega_deg}·" if omega_deg > 0 else ""
             self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, {omega_prefix}{z1_str}·w₀) → δ = {delta_coeff}")
+            self._print(f"      C_{{{w0_du_inv_str}}} · C_{{{du_prime_w0_str}}}")
     
     def compute_Cw0_Cd_product(self, d_elem):
         """
