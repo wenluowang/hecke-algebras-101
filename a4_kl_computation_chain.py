@@ -1074,10 +1074,11 @@ class A4KLComputationChain:
                 
                 if extracted:
                     for item in extracted:
-                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, w0_du_inv_str, du_prime_w0_str)
-                        w0_du_inv_str = str(w0_du_inv)
-                        du_prime_w0_str = str(du_prime_w0)
-                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], w0_du_inv_str, du_prime_w0_str))
+                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str)
+                        # 只存储 d_u⁻¹ 和 d_u' 的展开形式，不包含 w₀
+                        d_u_inv_str = str(d_u_inv)
+                        d_u_prime_str = str(d_u_prime)
+                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str))
                 
                 # 进度显示
                 if total_products % 500 == 0:
@@ -1093,10 +1094,11 @@ class A4KLComputationChain:
         # 按 d_u, d_u' 分组显示
         self._print(f"\nU₁ 集合元素：")
         for item in self._U1_set:
-            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, w0_du_inv_str, du_prime_w0_str = item
+            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item
             omega_prefix = f"ω^{omega_deg}·" if omega_deg > 0 else ""
             self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, {omega_prefix}{z1_str}·w₀) → δ = {delta_coeff}")
-            self._print(f"      C_{{{w0_du_inv_str}}} · C_{{{du_prime_w0_str}}}")
+            # 打印展开形式：C_{w₀·d_u⁻¹} = C_{w₀·(d_u⁻¹的值)}
+            self._print(f"      C_{{w₀·{d_u_inv_str}}} · C_{{{d_u_prime_str}·w₀}}")
 
     def run_full_chain(self, max_omega=None):
         """
