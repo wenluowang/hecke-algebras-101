@@ -994,62 +994,94 @@ class A4KLComputationChain:
         """
         验证 KL 基乘积，同时提取 δ 系数（v^9 项）
         
-        参数:
-            max_omega: 最大验证的 ω 度数，None 表示全部验证
-        
-        每个乘积计算后立即提取 U₁ 信息并打印，避免保存大量中间结果
+        计算所有 C_{w₀·d_u⁻¹} · C_{d_u'·w₀} 的乘积并提取 U₁ 集合
         """
-        self._print_header("验证 KL 基乘积 & 提取 δ 系数")
+        self._print_header("验证 KL 基乘积 & 提取 δ 系数 (完整 d_u 版本)")
         
         if max_omega is None:
             max_omega = 4 if not self.fast_mode else 1
         
         # A4 型: a = l(w0) = 10，目标提取 v^{a-1} = v^9 次项
         target_degree = 9
-        self._print(f"同时提取 v^{target_degree} 次项系数 (δ 系数)")
+        self._print(f"目标提取 v^{target_degree} 次项系数 (δ 系数)")
         
-        # 统计信息
+        # 获取所有 W₀ 元素的字符串键
+        all_w_strs = [self._elem_str(w) for w in self.W0_elements]
+        self._print(f"|W₀| = {len(self.W0_elements)}，共 {len(all_w_strs)} 个 d_w 元素")
+        
         self._U1_set = []
         total_products = 0
         
-        # 1. C_{w0} · C_{w0}
-        self._print("\n【1】C_{w₀} · C_{w₀}")
-        start = time.time()
-        result = self.compute_Cw_product(self.w0, self.w0)
-        elapsed = time.time() - start
-        total_products += 1
-        extracted = self._process_product_and_extract_delta(1, "w₀", "w₀", 0, result, elapsed, target_degree)
-        self._U1_set.extend(extracted)
+        # 遍历所有 (d_u, d_u') 对
+        total_pairs = len(all_w_strs) ** 2
+        self._print(f"需要计算 {total_pairs} 个 C_{{w₀·d_u⁻¹}} · C_{{d_u'·w₀}} 乘积")
         
-        # 2. C_{w0} · C_{s0·w0}
-        self._print("\n【2】C_{w₀} · C_{s₀·w₀}")
-        start = time.time()
-        s0_w0 = self.s[0] * self.w0
-        result = self.compute_Cw_product(self.w0, s0_w0)
-        elapsed = time.time() - start
-        total_products += 1
-        extracted = self._process_product_and_extract_delta(2, "w₀", "s₀·w₀", 0, result, elapsed, target_degree)
-        self._U1_set.extend(extracted)
+        start_total = time.time()
         
-        # 3-6. C_{w0} · C_{ω^k·w0} for k=1,2,3,4
-        for k in range(1, max_omega + 1):
-            self._print(f"\n【{k+2}】C_{{w₀}} · C_{{ω^{k}·w₀}}")
-            start = time.time()
-            omega_k_w0 = self.ext(k, self.w0)
-            omega_deg, result = self.compute_extended_product(self.ext(0, self.w0), omega_k_w0)
-            elapsed = time.time() - start
-            total_products += 1
-            extracted = self._process_product_and_extract_delta(k+2, "w₀", f"ω^{k}·w₀", omega_deg, result, elapsed, target_degree)
-            self._U1_set.extend(extracted)
+        for i, d_u_key in enumerate(all_w_strs):
+            d_u = self.get_d(d_u_key)
+            d_u_inv = d_u.inverse()
+            
+            # 构造 w₀·d_u⁻¹
+            w0_du_inv = self.ext(0, self.w0) * d_u_inv
+            
+            for j, d_u_prime_key in enumerate(all_w_strs):
+                d_u_prime = self.get_d(d_u_prime_key)
+                
+                # 构造 d_u'·w₀
+                du_prime_w0 = d_u_prime * self.ext(0, self.w0)
+                
+                # 计算乘积
+                start = time.time()
+                omega_deg, result = self.compute_extended_product(w0_du_inv, du_prime_w0)
+                elapsed = time.time() - start
+                total_products += 1
+                
+                # 构造左右描述
+                left_desc = f"w₀·d_{{{d_u_key}}}⁻¹"
+                right_desc = f"d_{{{d_u_prime_key}}}·w₀"
+                
+                # 提取 δ 系数（不打印详细乘积结果，只收集 U₁）
+                extracted = self._extract_U1_from_product(left_desc, right_desc, omega_deg, result, target_degree)
+                
+                if extracted:
+                    for item in extracted:
+                        # item = (left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted)
+                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
+                        d_u_inv_str = str(d_u_inv)
+                        d_u_prime_str = str(d_u_prime)
+                        z1_formatted = item[5] if len(item) > 5 else item[2]
+                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str, z1_formatted))
+                
+                # 进度显示
+                if total_products % 1000 == 0:
+                    self._print(f"  已计算 {total_products}/{total_pairs} 个乘积...")
         
-        if max_omega < 4:
-            self._print(f"\n  (快速模式: 跳过 ω^{max_omega+1} 到 ω^4 的验证)")
+        elapsed_total = time.time() - start_total
         
         # 打印 U₁ 集合
-        self._print(f"\n【U₁ 集合】|U₁| = {len(self._U1_set)}")
+        self._print_header(f"U₁ 集合计算完成")
+        self._print(f"共计算 {total_products} 个乘积，耗时 {elapsed_total:.2f} 秒")
+        self._print(f"|U₁| = {len(self._U1_set)}")
+        
+        # 按 d_u, d_u' 分组显示
+        self._print(f"\nU₁ 集合元素：")
         for item in self._U1_set:
-            omega_prefix = f"ω^{item[3]}·" if item[3] > 0 else ""
-            self._print(f"  ({item[0]}, {item[1]}, {omega_prefix}{item[2]}·w₀) → δ = {item[4]}")
+            # item = (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
+            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item[:7]
+            z1_formatted = item[7] if len(item) > 7 else z1_str
+            self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, z₁={z1_formatted}) → δ = {delta_coeff}")
+            # 打印展开形式：C_{w₀·d_u⁻¹} = C_{w₀·(d_u⁻¹的值)}
+            self._print(f"      C_{{w₀·{d_u_inv_str}}} · C_{{{d_u_prime_str}·w₀}}")
+        
+        # 打印 z₁ 集合
+        z1_set = set()
+        for item in self._U1_set:
+            z1_formatted = item[7] if len(item) > 7 else item[2]
+            z1_set.add(z1_formatted)
+        
+        self._print(f"\n【z₁ 集合】|z₁| = {len(z1_set)}")
+        self._print(f"  z₁ ∈ {{ {', '.join(sorted(z1_set))} }}")
 
     def verify_kl_products_full(self, max_w0_elements=None):
         """
@@ -1108,11 +1140,12 @@ class A4KLComputationChain:
                 
                 if extracted:
                     for item in extracted:
-                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str)
-                        # 只存储 d_u⁻¹ 和 d_u' 的展开形式，不包含 w₀
+                        # item = (left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted)
+                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
                         d_u_inv_str = str(d_u_inv)
                         d_u_prime_str = str(d_u_prime)
-                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str))
+                        z1_formatted = item[5] if len(item) > 5 else item[2]
+                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str, z1_formatted))
                 
                 # 进度显示
                 if total_products % 500 == 0:
@@ -1128,11 +1161,21 @@ class A4KLComputationChain:
         # 按 d_u, d_u' 分组显示
         self._print(f"\nU₁ 集合元素：")
         for item in self._U1_set:
-            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item
-            omega_prefix = f"ω^{omega_deg}·" if omega_deg > 0 else ""
-            self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, {omega_prefix}{z1_str}·w₀) → δ = {delta_coeff}")
+            # item = (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
+            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item[:7]
+            z1_formatted = item[7] if len(item) > 7 else z1_str
+            self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, z₁={z1_formatted}) → δ = {delta_coeff}")
             # 打印展开形式：C_{w₀·d_u⁻¹} = C_{w₀·(d_u⁻¹的值)}
             self._print(f"      C_{{w₀·{d_u_inv_str}}} · C_{{{d_u_prime_str}·w₀}}")
+        
+        # 打印 z₁ 集合
+        z1_set = set()
+        for item in self._U1_set:
+            z1_formatted = item[7] if len(item) > 7 else item[2]
+            z1_set.add(z1_formatted)
+        
+        self._print(f"\n【z₁ 集合】|z₁| = {len(z1_set)}")
+        self._print(f"  z₁ ∈ {{ {', '.join(sorted(z1_set))} }}")
 
     def run_full_chain(self, max_omega=None):
         """

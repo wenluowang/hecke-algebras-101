@@ -987,6 +987,15 @@ class A3KLComputationChain:
             self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, z₁={z1_formatted}) → δ = {delta_coeff}")
             # 打印展开形式：C_{w₀·d_u⁻¹} = C_{w₀·(d_u⁻¹的值)}
             self._print(f"      C_{{w₀·{d_u_inv_str}}} · C_{{{d_u_prime_str}·w₀}}")
+        
+        # 打印 z₁ 集合
+        z1_set = set()
+        for item in self._U1_set:
+            z1_formatted = item[7] if len(item) > 7 else item[2]
+            z1_set.add(z1_formatted)
+        
+        self._print(f"\n【z₁ 集合】|z₁| = {len(z1_set)}")
+        self._print(f"  z₁ ∈ {{ {', '.join(sorted(z1_set))} }}")
     
     def compute_Cw0_Cd_product(self, d_elem):
         """
