@@ -181,6 +181,17 @@ class A4KLComputationChain:
         matrix_M = Matrix(ZZ, M)
         self.W = CoxeterGroup(matrix_M, implementation='coxeter3', index_set=list(range(n)))
         
+        # 创建一个用于 KL 多项式计算的 Coxeter 群（使用默认实现，支持 kazhdan_lusztig_polynomial）
+        self.W_kl = CoxeterGroup(matrix_M, index_set=list(range(n)))
+        
+        # 创建 KazhdanLusztigPolynomial 类用于计算 KL 多项式
+        from sage.rings.polynomial.laurent_polynomial_ring import LaurentPolynomialRing
+        P_kl = LaurentPolynomialRing(QQ, 'q')
+        q_kl = P_kl.gen()
+        from sage.combinat.kazhdan_lusztig import KazhdanLusztigPolynomial
+        self.KL_poly = KazhdanLusztigPolynomial(self.W_kl, q_kl)
+        self.q_kl = q_kl
+        
         self.n = n  # 记录阶数
         self.s = {i: self.W.simple_reflection(i) for i in range(n)}
         self.e = self.W.one()
@@ -615,15 +626,38 @@ class A4KLComputationChain:
         if key in self._mu_cache:
             return self._mu_cache[key]
         
-        # 从 KL 多项式计算 μ
+        # 从 KL 多项式计算 μ（使用 KazhdanLusztigPolynomial 类）
         try:
-            P = self.W.kazhdan_lusztig_polynomial(y, w)
+            # 将元素转换到 W_kl 群中
+            y_kl = self.W_kl.from_reduced_word(list(y.reduced_word()))
+            w_kl = self.W_kl.from_reduced_word(list(w.reduced_word()))
+            P = self.KL_poly.P(y_kl, w_kl)
             target_deg = (dy - 1) // 2
-            if P.degree() == target_deg:
-                mu = int(P.leading_coefficient())
-            else:
+            
+            # P 是 Laurent 多项式，获取其多项式表示
+            P_coeffs = P.dict() if hasattr(P, 'dict') else {}
+            
+            if P_coeffs:
+                max_deg = max(P_coeffs.keys())
+                if max_deg == target_deg:
+                    mu = int(P_coeffs[max_deg])
+                else:
+                    mu = 0
+            elif P == 1 and target_deg == 0:
+                mu = 1
+            elif P == 0:
                 mu = 0
-        except:
+            else:
+                # 尝试将 P 转换为多项式并获取系数
+                try:
+                    P_poly = P.polynomial_construction()[0]
+                    if P_poly.degree() == target_deg:
+                        mu = int(P_poly.leading_coefficient())
+                    else:
+                        mu = 0
+                except:
+                    mu = 0
+        except Exception as e:
             mu = 0
         
         self._mu_cache[key] = mu
