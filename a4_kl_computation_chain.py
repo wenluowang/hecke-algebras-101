@@ -1238,7 +1238,7 @@ class A4KLComputationChain:
             target_degree: 目标次数（默认 v^9）
         
         返回:
-            提取的 (left_desc, right_desc, z1_str, omega_deg, coeff) 列表
+            提取的 (left_desc, right_desc, z1_str, omega_deg, coeff, z1_formatted) 列表
         """
         extracted = []
         for w, coeff in result_dict.items():
@@ -1247,8 +1247,58 @@ class A4KLComputationChain:
                 # z1 = w · w0 (因为结果是 z1·w0 形式)
                 z1 = w * self.w0
                 z1_str = self._elem_str(z1)
-                extracted.append((left_desc, right_desc, z1_str, omega_deg, delta_coeff))
+                z1_formatted = self._format_z1_as_fund_weight(z1, omega_deg)
+                extracted.append((left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted))
         return extracted
+    
+    def _format_z1_as_fund_weight(self, z1, omega_deg):
+        """
+        将 z1 格式化为基本支配权的形式
+        
+        z1 ∈ {0, x₁, x₂, x₃, x₄} 其中 x₁, x₂, x₃, x₄ 是四个基本权
+        
+        返回格式化字符串，如 "0", "x₁", "x₂", "x₃", "x₄" 或原始形式
+        """
+        # z1 是 W 中的元素，需要结合 omega_deg 来判断
+        # 完整的扩张群元素是 ω^{omega_deg} · z1
+        
+        z1_ext = self.ext(omega_deg, z1)
+        
+        # 检查是否是单位元 (0)
+        if z1 == self.e and omega_deg == 0:
+            return "0"
+        
+        # 检查是否是 x₁, x₂, x₃, x₄
+        if z1_ext == self.x1:
+            return "x₁"
+        if z1_ext == self.x2:
+            return "x₂"
+        if z1_ext == self.x3:
+            return "x₃"
+        if z1_ext == self.x4:
+            return "x₄"
+        
+        # 尝试检查是否是基本权的乘积组合
+        # x_i · x_j 等
+        for i, xi in [(1, self.x1), (2, self.x2), (3, self.x3), (4, self.x4)]:
+            for j, xj in [(1, self.x1), (2, self.x2), (3, self.x3), (4, self.x4)]:
+                if z1_ext == xi * xj:
+                    return f"x_{i}x_{j}"
+        
+        # 尝试三个基本权的乘积
+        for i, xi in [(1, self.x1), (2, self.x2), (3, self.x3), (4, self.x4)]:
+            for j, xj in [(1, self.x1), (2, self.x2), (3, self.x3), (4, self.x4)]:
+                for k, xk in [(1, self.x1), (2, self.x2), (3, self.x3), (4, self.x4)]:
+                    if z1_ext == xi * xj * xk:
+                        return f"x_{i}x_{j}x_{k}"
+        
+        # 无法识别，返回原始形式
+        if omega_deg == 0:
+            return self._elem_str(z1)
+        elif omega_deg == 1:
+            return f"ω·{self._elem_str(z1)}"
+        else:
+            return f"ω^{omega_deg}·{self._elem_str(z1)}"
 
 
 # ==========================================

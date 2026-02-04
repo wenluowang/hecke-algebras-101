@@ -833,8 +833,56 @@ class A3KLComputationChain:
                 # z1 = w · w0 (因为结果是 z1·w0 形式)
                 z1 = w * self.w0
                 z1_str = self._elem_str(z1)
-                extracted.append((left_desc, right_desc, z1_str, omega_deg, delta_coeff))
+                z1_formatted = self._format_z1_as_fund_weight(z1, omega_deg)
+                extracted.append((left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted))
         return extracted
+    
+    def _format_z1_as_fund_weight(self, z1, omega_deg):
+        """
+        将 z1 格式化为基本支配权的形式
+        
+        z1 ∈ {0, x₁, x₂, x₃} 其中 x₁, x₂, x₃ 是三个基本权
+        
+        返回格式化字符串，如 "0", "x₁", "x₂", "x₃" 或原始形式
+        """
+        # z1 是 W 中的元素，需要结合 omega_deg 来判断
+        # 完整的扩张群元素是 ω^{omega_deg} · z1
+        
+        z1_ext = self.ext(omega_deg, z1)
+        
+        # 检查是否是单位元 (0)
+        if z1 == self.e and omega_deg == 0:
+            return "0"
+        
+        # 检查是否是 x₁, x₂, x₃
+        if z1_ext == self.x1:
+            return "x₁"
+        if z1_ext == self.x2:
+            return "x₂"
+        if z1_ext == self.x3:
+            return "x₃"
+        
+        # 尝试检查是否是基本权的乘积组合
+        # x_i · x_j 等
+        for i, xi in [(1, self.x1), (2, self.x2), (3, self.x3)]:
+            for j, xj in [(1, self.x1), (2, self.x2), (3, self.x3)]:
+                if z1_ext == xi * xj:
+                    return f"x_{i}x_{j}"
+        
+        # 尝试三个基本权的乘积
+        for i, xi in [(1, self.x1), (2, self.x2), (3, self.x3)]:
+            for j, xj in [(1, self.x1), (2, self.x2), (3, self.x3)]:
+                for k, xk in [(1, self.x1), (2, self.x2), (3, self.x3)]:
+                    if z1_ext == xi * xj * xk:
+                        return f"x_{i}x_{j}x_{k}"
+        
+        # 无法识别，返回原始形式
+        if omega_deg == 0:
+            return self._elem_str(z1)
+        elif omega_deg == 1:
+            return f"ω·{self._elem_str(z1)}"
+        else:
+            return f"ω^{omega_deg}·{self._elem_str(z1)}"
     
     def _process_product_and_extract_delta(self, idx, left_desc, right_desc, omega_deg, result, elapsed, target_degree):
         """
@@ -852,8 +900,9 @@ class A3KLComputationChain:
         if extracted:
             self._print(f"  δ 提取: {len(extracted)} 个非零项")
             for item in extracted:
-                omega_prefix = f"ω^{item[3]}·" if item[3] > 0 else ""
-                self._print(f"    δ({left_desc}, {right_desc}, {omega_prefix}z₁={item[2]}·w₀) = {item[4]}")
+                # item = (left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted)
+                z1_formatted = item[5] if len(item) > 5 else item[2]
+                self._print(f"    δ({left_desc}, {right_desc}, z₁={z1_formatted}) = {item[4]}")
         
         return extracted
     
@@ -911,11 +960,12 @@ class A3KLComputationChain:
                 
                 if extracted:
                     for item in extracted:
-                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str)
-                        # 只存储 d_u⁻¹ 和 d_u' 的展开形式，不包含 w₀
+                        # item = (left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted)
+                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
                         d_u_inv_str = str(d_u_inv)
                         d_u_prime_str = str(d_u_prime)
-                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str))
+                        z1_formatted = item[5] if len(item) > 5 else item[2]
+                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str, z1_formatted))
                 
                 # 进度显示
                 if total_products % 100 == 0:
@@ -931,9 +981,10 @@ class A3KLComputationChain:
         # 按 d_u, d_u' 分组显示
         self._print(f"\nU₁ 集合元素：")
         for item in self._U1_set:
-            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item
-            omega_prefix = f"ω^{omega_deg}·" if omega_deg > 0 else ""
-            self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, {omega_prefix}{z1_str}·w₀) → δ = {delta_coeff}")
+            # item = (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
+            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item[:7]
+            z1_formatted = item[7] if len(item) > 7 else z1_str
+            self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, z₁={z1_formatted}) → δ = {delta_coeff}")
             # 打印展开形式：C_{w₀·d_u⁻¹} = C_{w₀·(d_u⁻¹的值)}
             self._print(f"      C_{{w₀·{d_u_inv_str}}} · C_{{{d_u_prime_str}·w₀}}")
     
