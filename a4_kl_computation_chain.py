@@ -55,6 +55,10 @@ A4型仿射Weyl群 KL系数完整计算基础链
 
 from sage.all import *
 import time
+import json
+import os
+import itertools
+
 
 class A4KLComputationChain:
     """
@@ -80,6 +84,7 @@ class A4KLComputationChain:
         self._P_cache = {}        # 缓存 KL 多项式
         self._decomp_cache = {}   # 缓存分解结果
         self._decomp_best = {}    # 最佳分解
+        self._decomp_best_right = {}  # 右侧最佳分解
         
         self._print_header("Ã₄ 型仿射 Weyl 群基本信息")
         self._print_a4_info()
@@ -833,14 +838,130 @@ class A4KLComputationChain:
             self._merge_scaled(out, prod, a)
         return out
     
+    # =========================================================
+    # 右乘方法（双边分解支持）
+    # =========================================================
+    
+    def _candidates_from_subwords_right(self, s_idx, w, w_word):
+        """
+        右乘候选集: y < w, ys < y, l(w)-l(y) 为奇数
+        """
+        s = self.s[s_idx]
+        n = len(w_word)
+        Lw = w.length()
+        
+        cand = []
+        seen = set()
+        
+        for k in range(0, n + 1):
+            if (Lw - k) % 2 != 1:
+                continue
+            for comb in itertools.combinations(range(n), k):
+                subw = [w_word[i] for i in comb]
+                y = self.W.from_reduced_word(subw)
+                if y.length() != k:
+                    continue
+                if y in seen:
+                    continue
+                seen.add(y)
+                if y == w:
+                    continue
+                # 检查 ys < y (右下降)
+                ys = y * s
+                if ys.length() >= y.length():
+                    continue
+                cand.append(y)
+        
+        return cand
+    
+    def Cw_times_Cs_right(self, w, s_idx, w_word=None):
+        """
+        使用引理 2.1.3 计算 C_w · C_s (右乘)
+        
+        公式:
+        - 若 ws < w: C_w · C_s = [2] C_w
+        - 若 ws > w: C_w · C_s = C_{ws} + Σ_{y: ys<y<w, dy odd} μ(y,w) C_y
+        """
+        s = self.s[s_idx]
+        ws = w * s
+        
+        if ws.length() < w.length():
+            return {w: self.TWO}
+        
+        out = {ws: self.R.one()}
+        
+        if w_word is None:
+            w_word = list(w.reduced_word())
+        
+        cand = self._candidates_from_subwords_right(s_idx, w, w_word)
+        
+        for y in cand:
+            mu = self._get_mu_fast(y, w)
+            if mu != 0:
+                if y in out:
+                    out[y] = out[y] + self.R(mu)
+                else:
+                    out[y] = self.R(mu)
+        
+        return {k: c for k, c in out.items() if c != 0}
+    
+    def _decompose_once_right(self, v, preferred_word=None):
+        """
+        右侧分解: C_v = C_r · C_s - Σ lower
+        取 v 的 reduced word 最后一个字母 s，令 r = v·s (长度减1)
+        """
+        if v in self._decomp_best_right:
+            return self._decomp_best_right[v]
+        
+        v_word = list(preferred_word) if preferred_word else list(v.reduced_word())
+        if not v_word:
+            return None
+        
+        s_idx = v_word[-1]
+        r_word = v_word[:-1]
+        r = self.W.from_reduced_word(r_word) if r_word else self.e
+        
+        prod = self.Cw_times_Cs_right(r, s_idx, w_word=r_word)
+        lower = {y: c for y, c in prod.items() if y != v}
+        
+        info = {
+            "v": v,
+            "v_word": v_word,
+            "s": s_idx,
+            "r": r,
+            "r_word": r_word,
+            "lower": lower,
+        }
+        
+        if v not in self._decomp_best_right:
+            self._decomp_best_right[v] = info
+        
+        return info
+    
+    def _ensure_decomposed_right(self, v):
+        """确保 v 已从右侧被分解"""
+        if v.length() <= 1 or v == self.e:
+            return None
+        if v in self._decomp_best_right:
+            return self._decomp_best_right[v]
+        return self._decompose_once_right(v)
+    
+    def _right_multiply_simple_on_dict(self, expr_dict, s_idx):
+        """对字典中的每个 C_w 右乘 C_s"""
+        out = {}
+        for w, a in expr_dict.items():
+            w_word = list(w.reduced_word())
+            prod = self.Cw_times_Cs_right(w, s_idx, w_word=w_word)
+            self._merge_scaled(out, prod, a)
+        return out
+    
     def C_product_using_tree(self, u, v):
         """
-        Phase B: 使用分解树计算 C_u · C_v
+        Phase B: 使用分解树计算 C_u · C_v (双边分解版)
         
-        核心思想:
-        1. 只分解左因子 u
-        2. 使用递归: C_u · C_v = (C_s · C_r - Σ lower) · C_v
-                              = C_s · (C_r · C_v) - Σ lower · C_v
+        双边分解策略:
+        - 若 l(u) <= l(v): 从左侧分解 u
+        - 若 l(v) < l(u): 从右侧分解 v
         """
         key = (tuple(u.reduced_word()), tuple(v.reduced_word()))
         if key in self._kl_cache:
@@ -852,7 +973,13 @@ class A4KLComputationChain:
             self._kl_cache[key] = out
             return out
         
-        # 基本情况: u = s (单个生成元)
+        # 基本情况: v = e
+        if v == self.e:
+            out = {u: self.R.one()}
+            self._kl_cache[key] = out
+            return out
+        
+        # 基本情况: u = s (单个生成元) → 左乘
         if u.length() == 1:
             for i in range(self.n):
                 if u == self.s[i]:
@@ -862,23 +989,45 @@ class A4KLComputationChain:
                     return out
             raise RuntimeError("Length-1 element is not a simple reflection?")
         
-        # 递归情况: 使用分解
-        info = self._ensure_decomposed(u)
-        s_idx = info["s"]
-        r = info["r"]
-        r_word = info["r_word"]
-        lower = info["lower"]
+        # 基本情况: v = s (单个生成元) → 右乘
+        if v.length() == 1:
+            for i in range(self.n):
+                if v == self.s[i]:
+                    u_word = list(u.reduced_word())
+                    out = self.Cw_times_Cs_right(u, i, w_word=u_word)
+                    self._kl_cache[key] = out
+                    return out
+            raise RuntimeError("Length-1 element is not a simple reflection?")
         
-        # 递归计算 C_r · C_v
-        main = self.C_product_using_tree(r, v)
-        
-        # 左乘 C_s
-        out = self._left_multiply_simple_on_dict(s_idx, main)
-        
-        # 减去 lower 项
-        for y, ccoef in lower.items():
-            term = self.C_product_using_tree(y, v)
-            self._merge_scaled(out, term, -ccoef)
+        # 双边分解: 选择较短一侧分解以减少中间表达式规模
+        if u.length() <= v.length():
+            # 左侧分解 u: C_u = C_s · C_r - Σ lower
+            # C_u · C_v = C_s · (C_r · C_v) - Σ c_y (C_y · C_v)
+            info = self._ensure_decomposed(u)
+            s_idx = info["s"]
+            r = info["r"]
+            lower = info["lower"]
+            
+            main = self.C_product_using_tree(r, v)
+            out = self._left_multiply_simple_on_dict(s_idx, main)
+            
+            for y, ccoef in lower.items():
+                term = self.C_product_using_tree(y, v)
+                self._merge_scaled(out, term, -ccoef)
+        else:
+            # 右侧分解 v: C_v = C_r · C_s - Σ lower
+            # C_u · C_v = (C_u · C_r) · C_s - Σ c_y (C_u · C_y)
+            info = self._ensure_decomposed_right(v)
+            s_idx = info["s"]
+            r = info["r"]
+            lower = info["lower"]
+            
+            main = self.C_product_using_tree(u, r)
+            out = self._right_multiply_simple_on_dict(main, s_idx)
+            
+            for y, ccoef in lower.items():
+                term = self.C_product_using_tree(u, y)
+                self._merge_scaled(out, term, -ccoef)
         
         self._kl_cache[key] = out
         return out
@@ -990,11 +1139,50 @@ class A4KLComputationChain:
         
         return extracted
     
-    def verify_kl_products(self, max_omega=None):
+    # =========================================================
+    # 断点续算 & 内存管理
+    # =========================================================
+    
+    def _save_checkpoint(self, filepath, linear_idx, U1_set):
+        """保存计算进度到文件（原子写入）"""
+        data = {
+            'last_completed_idx': linear_idx,
+            'U1_set': [
+                [item[0], item[1], item[2], int(item[3]),
+                 int(item[4]), item[5], item[6],
+                 item[7] if len(item) > 7 else item[2]]
+                for item in U1_set
+            ]
+        }
+        tmp_path = filepath + '.tmp'
+        with open(tmp_path, 'w') as f:
+            json.dump(data, f)
+        os.replace(tmp_path, filepath)
+    
+    def _load_checkpoint(self, filepath):
+        """从文件加载计算进度"""
+        if os.path.exists(filepath):
+            with open(filepath, 'r') as f:
+                data = json.load(f)
+            data['U1_set'] = [tuple(item) for item in data.get('U1_set', [])]
+            return data
+        return {}
+    
+    def _clear_product_caches(self):
+        """清理中间乘积缓存以释放内存，保留可复用的分解和 μ 缓存"""
+        self._kl_cache.clear()
+        self._cp_cache.clear()
+        self._interval_cache.clear()
+    
+    def verify_kl_products(self, max_omega=None, checkpoint_file='a4_kl_checkpoint.json',
+                           max_w0_elements=None, cache_clear_interval=10):
         """
         验证 KL 基乘积，同时提取 δ 系数（v^9 项）
         
-        计算所有 C_{w₀·d_u⁻¹} · C_{d_u'·w₀} 的乘积并提取 U₁ 集合
+        支持断点续算和周期性内存清理：
+        - checkpoint_file: 断点文件路径，用于记录进度和中间结果
+        - max_w0_elements: 限制处理的 W₀ 元素数量，None 表示全部
+        - cache_clear_interval: 每计算多少个乘积后清理中间缓存
         """
         self._print_header("验证 KL 基乘积 & 提取 δ 系数 (完整 d_u 版本)")
         
@@ -1007,71 +1195,85 @@ class A4KLComputationChain:
         
         # 获取所有 W₀ 元素的字符串键
         all_w_strs = [self._elem_str(w) for w in self.W0_elements]
-        self._print(f"|W₀| = {len(self.W0_elements)}，共 {len(all_w_strs)} 个 d_w 元素")
+        if max_w0_elements is not None:
+            all_w_strs = all_w_strs[:max_w0_elements]
+        self._print(f"|W₀| = {len(self.W0_elements)}，处理 {len(all_w_strs)} 个 d_w 元素")
         
-        self._U1_set = []
-        total_products = 0
-        
-        # 遍历所有 (d_u, d_u') 对
-        total_pairs = len(all_w_strs) ** 2
+        n_w = len(all_w_strs)
+        total_pairs = n_w * n_w
         self._print(f"需要计算 {total_pairs} 个 C_{{w₀·d_u⁻¹}} · C_{{d_u'·w₀}} 乘积")
+        
+        # 加载断点
+        checkpoint = self._load_checkpoint(checkpoint_file)
+        start_idx = checkpoint.get('last_completed_idx', -1) + 1
+        self._U1_set = list(checkpoint.get('U1_set', []))
+        
+        if start_idx > 0:
+            self._print(f"从断点恢复: 已完成 {start_idx}/{total_pairs} 个乘积, "
+                         f"已收集 {len(self._U1_set)} 个 U₁ 元素")
         
         start_total = time.time()
         
-        for i, d_u_key in enumerate(all_w_strs):
+        for linear_idx in range(start_idx, total_pairs):
+            i = linear_idx // n_w
+            j = linear_idx % n_w
+            d_u_key = all_w_strs[i]
+            d_u_prime_key = all_w_strs[j]
+            
             d_u = self.get_d(d_u_key)
             d_u_inv = d_u.inverse()
-            
-            # 构造 w₀·d_u⁻¹
             w0_du_inv = self.ext(0, self.w0) * d_u_inv
             
-            for j, d_u_prime_key in enumerate(all_w_strs):
-                d_u_prime = self.get_d(d_u_prime_key)
-                
-                # 构造 d_u'·w₀
-                du_prime_w0 = d_u_prime * self.ext(0, self.w0)
-                
-                # 计算乘积
-                start = time.time()
-                omega_deg, result = self.compute_extended_product(w0_du_inv, du_prime_w0)
-                elapsed = time.time() - start
-                total_products += 1
-                
-                # 构造左右描述
-                left_desc = f"w₀·d_{{{d_u_key}}}⁻¹"
-                right_desc = f"d_{{{d_u_prime_key}}}·w₀"
-                
-                # 提取 δ 系数（不打印详细乘积结果，只收集 U₁）
-                extracted = self._extract_U1_from_product(left_desc, right_desc, omega_deg, result, target_degree)
-                
-                if extracted:
-                    for item in extracted:
-                        # item = (left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted)
-                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
-                        d_u_inv_str = str(d_u_inv)
-                        d_u_prime_str = str(d_u_prime)
-                        z1_formatted = item[5] if len(item) > 5 else item[2]
-                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str, z1_formatted))
-                
-                # 进度显示
-                if total_products % 1000 == 0:
-                    self._print(f"  已计算 {total_products}/{total_pairs} 个乘积...")
+            d_u_prime = self.get_d(d_u_prime_key)
+            du_prime_w0 = d_u_prime * self.ext(0, self.w0)
+            
+            # 计算乘积
+            start = time.time()
+            omega_deg, result = self.compute_extended_product(w0_du_inv, du_prime_w0)
+            elapsed = time.time() - start
+            
+            # 构造左右描述
+            left_desc = f"w₀·d_{{{d_u_key}}}⁻¹"
+            right_desc = f"d_{{{d_u_prime_key}}}·w₀"
+            
+            # 提取 δ 系数
+            extracted = self._extract_U1_from_product(left_desc, right_desc, omega_deg, result, target_degree)
+            
+            if extracted:
+                for item in extracted:
+                    d_u_inv_str = str(d_u_inv)
+                    d_u_prime_str = str(d_u_prime)
+                    z1_formatted = item[5] if len(item) > 5 else item[2]
+                    self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3],
+                                         int(item[4]), d_u_inv_str, d_u_prime_str,
+                                         z1_formatted))
+            
+            # 释放本次乘积结果引用
+            result = None
+            
+            # 周期性保存断点和清理缓存
+            if (linear_idx + 1) % cache_clear_interval == 0 or linear_idx == total_pairs - 1:
+                self._save_checkpoint(checkpoint_file, linear_idx, self._U1_set)
+                self._clear_product_caches()
+                done = linear_idx + 1
+                self._print(f"  已计算 {done}/{total_pairs} 个乘积 "
+                             f"(耗时 {time.time()-start_total:.1f}s, "
+                             f"U₁ 数量: {len(self._U1_set)})")
         
         elapsed_total = time.time() - start_total
         
         # 打印 U₁ 集合
         self._print_header(f"U₁ 集合计算完成")
-        self._print(f"共计算 {total_products} 个乘积，耗时 {elapsed_total:.2f} 秒")
+        total_new = total_pairs - start_idx
+        self._print(f"共计算 {total_new} 个新乘积 (跳过 {start_idx} 个)，耗时 {elapsed_total:.2f} 秒")
         self._print(f"|U₁| = {len(self._U1_set)}")
         
         # 按 d_u, d_u' 分组显示
         self._print(f"\nU₁ 集合元素：")
         for item in self._U1_set:
-            # item = (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
             d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item[:7]
             z1_formatted = item[7] if len(item) > 7 else z1_str
             self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, z₁={z1_formatted}) → δ = {delta_coeff}")
-            # 打印展开形式：C_{w₀·d_u⁻¹} = C_{w₀·(d_u⁻¹的值)}
             self._print(f"      C_{{w₀·{d_u_inv_str}}} · C_{{{d_u_prime_str}·w₀}}")
         
         # 打印 z₁ 集合
@@ -1083,99 +1285,18 @@ class A4KLComputationChain:
         self._print(f"\n【z₁ 集合】|z₁| = {len(z1_set)}")
         self._print(f"  z₁ ∈ {{ {', '.join(sorted(z1_set))} }}")
 
-    def verify_kl_products_full(self, max_w0_elements=None):
+    def verify_kl_products_full(self, max_w0_elements=None, checkpoint_file='a4_kl_checkpoint_full.json'):
         """
         完整验证 KL 基乘积 - 遍历所有 (d_u, d_u') 对
         
-        警告: A4 型 |W₀| = 120，完整遍历需要 14400 个乘积，非常耗时
+        委托给 verify_kl_products，支持断点续算
         
         参数:
             max_w0_elements: 限制处理的 W₀ 元素数量，None 表示全部
+            checkpoint_file: 断点文件路径
         """
-        self._print_header("验证 KL 基乘积 & 提取 δ 系数 (完整 d_u 版本)")
-        
-        # A4 型: a = l(w0) = 10，目标提取 v^{a-1} = v^9 次项
-        target_degree = 9
-        self._print(f"目标提取 v^{target_degree} 次项系数 (δ 系数)")
-        
-        # 获取所有 d_w 元素
-        all_w_strs = [self._elem_str(w) for w in self.W0_elements]
-        if max_w0_elements is not None:
-            all_w_strs = all_w_strs[:max_w0_elements]
-        
-        self._print(f"|W₀| = {len(self.W0_elements)}，处理 {len(all_w_strs)} 个 d_w 元素")
-        
-        self._U1_set = []
-        total_products = 0
-        total_pairs = len(all_w_strs) ** 2
-        self._print(f"需要计算 {total_pairs} 个 C_{{w₀·d_u⁻¹}} · C_{{d_u'·w₀}} 乘积")
-        
-        start_total = time.time()
-        
-        for i, d_u_key in enumerate(all_w_strs):
-            d_u = self.get_d(d_u_key)
-            d_u_inv = d_u.inverse()
-            
-            # 构造 w₀·d_u⁻¹
-            w0_du_inv = self.ext(0, self.w0) * d_u_inv
-            
-            for j, d_u_prime_key in enumerate(all_w_strs):
-                d_u_prime = self.get_d(d_u_prime_key)
-                
-                # 构造 d_u'·w₀
-                du_prime_w0 = d_u_prime * self.ext(0, self.w0)
-                
-                # 计算乘积
-                start = time.time()
-                omega_deg, result = self.compute_extended_product(w0_du_inv, du_prime_w0)
-                elapsed = time.time() - start
-                total_products += 1
-                
-                # 构造左右描述
-                left_desc = f"w₀·d_{{{d_u_key}}}⁻¹"
-                right_desc = f"d_{{{d_u_prime_key}}}·w₀"
-                
-                # 提取 δ 系数
-                extracted = self._extract_U1_from_product(left_desc, right_desc, omega_deg, result, target_degree)
-                
-                if extracted:
-                    for item in extracted:
-                        # item = (left_desc, right_desc, z1_str, omega_deg, delta_coeff, z1_formatted)
-                        # 存储为 (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
-                        d_u_inv_str = str(d_u_inv)
-                        d_u_prime_str = str(d_u_prime)
-                        z1_formatted = item[5] if len(item) > 5 else item[2]
-                        self._U1_set.append((d_u_key, d_u_prime_key, item[2], item[3], item[4], d_u_inv_str, d_u_prime_str, z1_formatted))
-                
-                # 进度显示
-                if total_products % 500 == 0:
-                    self._print(f"  已计算 {total_products}/{total_pairs} 个乘积...")
-        
-        elapsed_total = time.time() - start_total
-        
-        # 打印 U₁ 集合
-        self._print_header(f"U₁ 集合计算完成")
-        self._print(f"共计算 {total_products} 个乘积，耗时 {elapsed_total:.2f} 秒")
-        self._print(f"|U₁| = {len(self._U1_set)}")
-        
-        # 按 d_u, d_u' 分组显示
-        self._print(f"\nU₁ 集合元素：")
-        for item in self._U1_set:
-            # item = (d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str, z1_formatted)
-            d_u_key, d_u_prime_key, z1_str, omega_deg, delta_coeff, d_u_inv_str, d_u_prime_str = item[:7]
-            z1_formatted = item[7] if len(item) > 7 else z1_str
-            self._print(f"  (d_{{{d_u_key}}}, d_{{{d_u_prime_key}}}, z₁={z1_formatted}) → δ = {delta_coeff}")
-            # 打印展开形式：C_{w₀·d_u⁻¹} = C_{w₀·(d_u⁻¹的值)}
-            self._print(f"      C_{{w₀·{d_u_inv_str}}} · C_{{{d_u_prime_str}·w₀}}")
-        
-        # 打印 z₁ 集合
-        z1_set = set()
-        for item in self._U1_set:
-            z1_formatted = item[7] if len(item) > 7 else item[2]
-            z1_set.add(z1_formatted)
-        
-        self._print(f"\n【z₁ 集合】|z₁| = {len(z1_set)}")
-        self._print(f"  z₁ ∈ {{ {', '.join(sorted(z1_set))} }}")
+        self.verify_kl_products(checkpoint_file=checkpoint_file,
+                                max_w0_elements=max_w0_elements)
 
     def run_full_chain(self, max_omega=None):
         """
