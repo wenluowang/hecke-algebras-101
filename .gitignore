@@ -1,0 +1,8 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Checkpoints and temporary computation files
+*_checkpoint.json
+*.tmp
