@@ -80,6 +80,8 @@ class A4KLComputationChain:
         self._P_cache = {}        # 缓存 KL 多项式
         self._decomp_cache = {}   # 缓存分解结果
         self._decomp_best = {}    # 最佳分解
+        self._decomp_right_cache = {}   # 缓存右分解结果
+        self._decomp_right_best = {}    # 最佳右分解
         
         self._print_header("Ã₄ 型仿射 Weyl 群基本信息")
         self._print_a4_info()
@@ -568,7 +570,7 @@ class A4KLComputationChain:
         """获取 Bruhat 序中 w 的下覆盖元素"""
         return list(w.bruhat_lower_covers())
     
-    def _bruhat_interval_leq(self, w):
+    def  (self, w):
         """获取 Bruhat 区间 [e, w] 中的所有元素（带缓存）"""
         key = tuple(w.reduced_word())
         if key in self._interval_cache:
@@ -589,8 +591,12 @@ class A4KLComputationChain:
     
     def _left_descents(self, w):
         """获取 w 的左下降集"""
-        return [i for i in range(self.n) if (self.s[i] * w).length() < w.length()]
-    
+        return list(w.descents(side='left'))
+
+    def _right_descents(self, w):
+        """获取 w 的右下降集"""
+        return list(w.descents(side='right'))
+
     def _lemma_212_5_step(self, y, w):
         """
         引理 2.1.2(5): 如果存在 s 使得 sw < w 且 sy > y，则 μ(y,w) = 0
@@ -607,7 +613,7 @@ class A4KLComputationChain:
     def _get_mu_fast(self, y, w):
         """
         快速计算 μ(y, w)，带缓存
-        使用引理 2.1.2(5) 和 KL 多项式递归
+        使用引理 2.1.2 全部5个条件 以及 KL 多项式
         """
         if not y.bruhat_le(w):
             return 0
@@ -617,14 +623,28 @@ class A4KLComputationChain:
         if dy == 1:
             return 1
         
-        # 引理 2.1.2(5) 检查
-        sy, _ = self._lemma_212_5_step(y, w)
-        if sy is not None:
+        # 引理 2.1.2(5): D_L(w) ⊆ D_L(y) 且 D_R(w) ⊆ D_R(y)
+        w_left = set(w.descents(side='left'))
+        y_left = set(y.descents(side='left'))
+        if not w_left.issubset(y_left):
             return 0
-        
+        w_right = set(w.descents(side='right'))
+        y_right = set(y.descents(side='right'))
+        if not w_right.issubset(y_right):
+            return 0
+
         key = (tuple(y.reduced_word()), tuple(w.reduced_word()))
         if key in self._mu_cache:
             return self._mu_cache[key]
+
+        # 引理 2.1.2(4): μ(y,w) = μ(y⁻¹, w⁻¹)，检查逆元对缓存
+        y_inv = y.inverse()
+        w_inv = w.inverse()
+        inv_key = (tuple(y_inv.reduced_word()), tuple(w_inv.reduced_word()))
+        if inv_key in self._mu_cache:
+            mu = self._mu_cache[inv_key]
+            self._mu_cache[key] = mu
+            return mu
         
         # 从 KL 多项式计算 μ（使用 KazhdanLusztigPolynomial 类）
         try:
@@ -688,43 +708,37 @@ class A4KLComputationChain:
     def _candidates_from_subwords(self, s_idx, w, w_word):
         """
         引理 2.1.3 的候选集: y < w, sy < y, dy 为奇数
-        
-        优化: 只枚举长度差为奇数的子词（剪枝约一半）
+        使用 Bruhat 区间 + SageMath内置下降集
+        引理 2.1.2 全部5条件过滤
         返回: (candidates, local_words)
         """
-        import itertools
-        s = self.s[s_idx]
-        n = len(w_word)
         Lw = w.length()
+        left_desc_set = set(w.descents(side='left'))
+        right_desc_set = set(w.descents(side='right'))
         
         cand = []
         local = {}
-        seen = set()
+        interval = self._bruhat_interval_leq(w)
         
-        for k in range(0, n + 1):
-            # 只枚举长度差为奇数的情况
-            if (Lw - k) % 2 != 1:
+        for y in interval:
+            if y == w:
                 continue
-            
-            for comb in itertools.combinations(range(n), k):
-                subw = [w_word[i] for i in comb]
-                y = self.W.from_reduced_word(subw)
-                if y.length() != k:
+            dy = Lw - y.length()
+            if dy % 2 == 0:
+                continue
+            # 检查 sy < y (即 s_idx ∈ D_L(y))
+            if not y.has_descent(s_idx, side='left'):
+                continue
+            if dy > 1:
+                # 引理 2.1.2(5): D_L(w) ⊆ D_L(y) 且 D_R(w) ⊆ D_R(y)
+                y_left = set(y.descents(side='left'))
+                if not left_desc_set.issubset(y_left):
                     continue
-                if y in seen:
+                y_right = set(y.descents(side='right'))
+                if not right_desc_set.issubset(y_right):
                     continue
-                seen.add(y)
-                
-                if y == w:
-                    continue
-                
-                # 检查 sy < y
-                sy = s * y
-                if sy.length() >= y.length():
-                    continue
-                
-                cand.append(y)
-                local[y] = subw
+            cand.append(y)
+            local[y] = list(y.reduced_word())
         
         return cand, local
     
@@ -833,6 +847,207 @@ class A4KLComputationChain:
             self._merge_scaled(out, prod, a)
         return out
     
+    def _candidates_from_subwords_right(self, s_idx, w, w_word):
+        """
+        右乘版候选集: y < w, ys < y, l(w)-l(y) 为奇数
+        使用 Bruhat 区间 + SageMath内置下降集
+        引理 2.1.2 全部5条件过滤
+        """
+        Lw = w.length()
+        left_desc_set = set(w.descents(side='left'))
+        right_desc_set = set(w.descents(side='right'))
+        
+        cand = []
+        interval = self._bruhat_interval_leq(w)
+        
+        for y in interval:
+            if y == w:
+                continue
+            dy = Lw - y.length()
+            if dy % 2 == 0:
+                continue
+            # 检查 ys < y (即 s_idx ∈ D_R(y))
+            if not y.has_descent(s_idx, side='right'):
+                continue
+            if dy > 1:
+                # 引理 2.1.2(5): D_L(w) ⊆ D_L(y) 且 D_R(w) ⊆ D_R(y)
+                y_left = set(y.descents(side='left'))
+                if not left_desc_set.issubset(y_left):
+                    continue
+                y_right = set(y.descents(side='right'))
+                if not right_desc_set.issubset(y_right):
+                    continue
+            cand.append(y)
+        
+        return cand
+
+    def Cw_times_Cs_right(self, w, s_idx, w_word=None):
+        """
+        右乘版引理 2.1.3: 计算 C_w · C_s
+        
+        公式:
+        - 若 ws < w: C_w · C_s = [2] C_w
+        - 若 ws > w: C_w · C_s = C_{ws} + Σ_{y: ys<y<w, dy odd} μ(y,w) C_y
+        """
+        s = self.s[s_idx]
+        ws = w * s
+        
+        # 下降情况
+        if ws.length() < w.length():
+            return {w: self.TWO}
+        
+        # 上升情况
+        out = {ws: self.R.one()}
+        
+        if w_word is None:
+            w_word = list(w.reduced_word())
+        
+        cand = self._candidates_from_subwords_right(s_idx, w, w_word)
+        
+        for y in cand:
+            mu = self._get_mu_fast(y, w)
+            if mu != 0:
+                if y in out:
+                    out[y] = out[y] + self.R(mu)
+                else:
+                    out[y] = self.R(mu)
+        
+        return {k: c for k, c in out.items() if c != 0}
+    
+    def _right_multiply_simple_on_dict(self, expr_dict, s_idx):
+        """对字典中的每个 C_w 右乘 C_s"""
+        out = {}
+        for w, a in expr_dict.items():
+            w_word = list(w.reduced_word())
+            prod = self.Cw_times_Cs_right(w, s_idx, w_word=w_word)
+            self._merge_scaled(out, prod, a)
+        return out
+    
+    def _decompose_right_once(self, v, preferred_word=None):
+        """
+        右分解: C_v = C_{r'} · C_t - Σ c_z C_z
+        
+        取 v 的 reduced word 的最后一个字母作为 t
+        """
+        if v in self._decomp_right_best:
+            return self._decomp_right_best[v]
+        
+        key = ('right', v, tuple(preferred_word) if preferred_word else None)
+        if key in self._decomp_right_cache:
+            return self._decomp_right_cache[key]
+        
+        v_word = list(preferred_word) if preferred_word else list(v.reduced_word())
+        if not v_word:
+            return None
+        
+        t_idx = v_word[-1]
+        r_word = v_word[:-1]
+        r = self.W.from_reduced_word(r_word) if r_word else self.e
+        
+        # C_{r'} · C_t
+        prod = self.Cw_times_Cs_right(r, t_idx, w_word=r_word)
+        lower = {z: c for z, c in prod.items() if z != v}
+        
+        info = {
+            "v": v,
+            "v_word": v_word,
+            "t": t_idx,
+            "r": r,
+            "r_word": r_word,
+            "lower": lower,
+        }
+        
+        self._decomp_right_cache[key] = info
+        if v not in self._decomp_right_best:
+            self._decomp_right_best[v] = info
+        
+        return info
+    
+    def _ensure_right_decomposed(self, v):
+        """确保 v 已被右分解"""
+        if v.length() <= 1 or v == self.e:
+            return None
+        if v in self._decomp_right_best:
+            return self._decomp_right_best[v]
+        return self._decompose_right_once(v)
+    
+    def C_product_both_sides(self, u, v):
+        """
+        使用双边分解树计算 C_u · C_v
+        
+        核心思想:
+        - 如果 l(u) <= l(v): 从左侧分解 u
+          C_u · C_v = C_s · (C_r · C_v) - Σ lower_l · C_v
+        - 如果 l(u) > l(v): 从右侧分解 v
+          C_u · C_v = (C_u · C_{r'}) · C_t - Σ (C_u · lower_r)
+        
+        优势: 递归深度约为 min(l(u), l(v))，而非 l(u)
+        """
+        key = (tuple(u.reduced_word()), tuple(v.reduced_word()))
+        if key in self._kl_cache:
+            return self._kl_cache[key]
+        
+        # 基本情况: u = e
+        if u == self.e:
+            out = {v: self.R.one()}
+            self._kl_cache[key] = out
+            return out
+        
+        # 基本情况: v = e
+        if v == self.e:
+            out = {u: self.R.one()}
+            self._kl_cache[key] = out
+            return out
+        
+        # 基本情况: u 是单个生成元
+        if u.length() == 1:
+            for i in range(self.n):
+                if u == self.s[i]:
+                    v_word = list(v.reduced_word())
+                    out = self.Cs_times_Cw_lemma213(i, v, w_word=v_word)
+                    self._kl_cache[key] = out
+                    return out
+        
+        # 基本情况: v 是单个生成元
+        if v.length() == 1:
+            for i in range(self.n):
+                if v == self.s[i]:
+                    u_word = list(u.reduced_word())
+                    out = self.Cw_times_Cs_right(u, i, w_word=u_word)
+                    self._kl_cache[key] = out
+                    return out
+        
+        # 选择分解方向: 分解较短的那个因子
+        if u.length() <= v.length():
+            # 从左侧分解 u: C_u = C_s · C_r - lower
+            info = self._ensure_decomposed(u)
+            s_idx = info["s"]
+            r = info["r"]
+            lower = info["lower"]
+            
+            main = self.C_product_both_sides(r, v)
+            out = self._left_multiply_simple_on_dict(s_idx, main)
+            
+            for y, ccoef in lower.items():
+                term = self.C_product_both_sides(y, v)
+                self._merge_scaled(out, term, -ccoef)
+        else:
+            # 从右侧分解 v: C_v = C_{r'} · C_t - lower
+            info = self._ensure_right_decomposed(v)
+            t_idx = info["t"]
+            r = info["r"]
+            lower = info["lower"]
+            
+            main = self.C_product_both_sides(u, r)
+            out = self._right_multiply_simple_on_dict(main, t_idx)
+            
+            for z, ccoef in lower.items():
+                term = self.C_product_both_sides(u, z)
+                self._merge_scaled(out, term, -ccoef)
+        
+        self._kl_cache[key] = out
+        return out
+    
     def C_product_using_tree(self, u, v):
         """
         Phase B: 使用分解树计算 C_u · C_v
@@ -901,14 +1116,18 @@ class A4KLComputationChain:
         """使用 Phase A/B 方法计算 C_{w1} · C_{w2}"""
         return self.C_product_using_tree(w1, w2)
     
-    def compute_Cw_product(self, w1, w2, use_recursive=None):
+    def compute_Cw_product(self, w1, w2, method='both'):
         """
         计算 C_{w1} · C_{w2} 在 W 中（不涉及 ω 度数）
-        返回字典 {w: coefficient}，带缓存
+        返回字典 {w: coefficient}
         
-        总是使用 Phase A/B 优化方法
+        参数:
+            method: 'left' 使用左分解, 'both' 使用双边分解
         """
-        return self.C_product_using_tree(w1, w2)
+        if method == 'left':
+            return self.C_product_using_tree(w1, w2)
+        else:
+            return self.C_product_both_sides(w1, w2)
     
     def compute_extended_product(self, elem1, elem2):
         """

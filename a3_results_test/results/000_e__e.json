@@ -1,0 +1,61 @@
+{
+  "index": 0,
+  "d_u": "e",
+  "d_u_prime": "e",
+  "omega_deg": 0,
+  "product": {
+    "formula": "C_{123121} · C_{123121}",
+    "left_factor": "C_{123121}",
+    "right_factor": "C_{123121}",
+    "left_ext": "123121",
+    "left_omega_deg": 0,
+    "left_w_word": [
+      1,
+      2,
+      3,
+      1,
+      2,
+      1
+    ],
+    "right_ext": "123121",
+    "right_omega_deg": 0,
+    "right_w_word": [
+      1,
+      2,
+      3,
+      1,
+      2,
+      1
+    ]
+  },
+  "result_formula": "(v^-6 + 3*v^-4 + 5*v^-2 + 6 + 5*v^2 + 3*v^4 + v^6)·C_{123121}",
+  "bracket2_formula": "([2]⁶ - 3[2]⁴ + 2[2]²) C_{123121}",
+  "elapsed_seconds": 0,
+  "num_terms": 1,
+  "delta_info": [],
+  "result": [
+    {
+      "w_word": [
+        1,
+        2,
+        3,
+        1,
+        2,
+        1
+      ],
+      "w_str": "123121",
+      "w_ext": "123121",
+      "coeff": "v^-6 + 3*v^-4 + 5*v^-2 + 6 + 5*v^2 + 3*v^4 + v^6",
+      "coeff_dict": {
+        "-6": "1",
+        "-4": "3",
+        "-2": "5",
+        "0": "6",
+        "2": "5",
+        "4": "3",
+        "6": "1"
+      },
+      "term_formula": "(v^-6 + 3*v^-4 + 5*v^-2 + 6 + 5*v^2 + 3*v^4 + v^6)·C_{123121}"
+    }
+  ]
+}

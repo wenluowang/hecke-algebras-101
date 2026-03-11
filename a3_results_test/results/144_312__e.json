@@ -1,0 +1,63 @@
+{
+  "index": 144,
+  "d_u": "312",
+  "d_u_prime": "e",
+  "omega_deg": 2,
+  "product": {
+    "formula": "C_{ω^2·1030120} · C_{123121}",
+    "left_factor": "C_{ω^2·1030120}",
+    "right_factor": "C_{123121}",
+    "left_ext": "ω^2·1030120",
+    "left_omega_deg": 2,
+    "left_w_word": [
+      1,
+      0,
+      3,
+      0,
+      1,
+      2,
+      0
+    ],
+    "right_ext": "123121",
+    "right_omega_deg": 0,
+    "right_w_word": [
+      1,
+      2,
+      3,
+      1,
+      2,
+      1
+    ]
+  },
+  "result_formula": "(v^-3 + 3*v^-1 + 3*v + v^3)·C_{ω^2·0301203121}",
+  "bracket2_formula": "[2]³ C_{ω^2·0301203121}",
+  "elapsed_seconds": 0,
+  "num_terms": 1,
+  "delta_info": [],
+  "result": [
+    {
+      "w_word": [
+        0,
+        3,
+        0,
+        1,
+        2,
+        0,
+        3,
+        1,
+        2,
+        1
+      ],
+      "w_str": "0301203121",
+      "w_ext": "ω^2·0301203121",
+      "coeff": "v^-3 + 3*v^-1 + 3*v + v^3",
+      "coeff_dict": {
+        "-3": "1",
+        "-1": "3",
+        "1": "3",
+        "3": "1"
+      },
+      "term_formula": "(v^-3 + 3*v^-1 + 3*v + v^3)·C_{ω^2·0301203121}"
+    }
+  ]
+}
