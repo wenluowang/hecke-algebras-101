@@ -1,2 +1,10 @@
 __pycache__/
 *.pyc
+
+# Generated computation artifacts
+a3_results_test/
+a3_results_from_a4_v2_test/
+a4_results/
+
+# Large local artifacts
+*.zip

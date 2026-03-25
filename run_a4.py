@@ -15,7 +15,10 @@ for f in ['progress.json', 'U1_set.json', 'computation_report.txt']:
     if os.path.exists(p):
         os.remove(p)
 
-from a4_persistent_computation import A4PersistentComputation
+if os.environ.get("A4_USE_BASELINE", "0") == "1":
+    from a4_persistent_computation import A4PersistentComputation
+else:
+    from a4_persistent_computation_v2 import A4PersistentComputation
 
 calc = A4PersistentComputation(output_dir=output_dir, verbose=True)
 calc.run(release_cache_interval=120)
